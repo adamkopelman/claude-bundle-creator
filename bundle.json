@@ -1,0 +1,6 @@
+{
+  "name": "bundle-creator",
+  "description": "A bundle for creating claude bundles",
+  "include_plugins": [],
+  "requires_secrets": []
+}

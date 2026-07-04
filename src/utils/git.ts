@@ -1,4 +1,4 @@
-import simpleGit from 'simple-git';
+import { simpleGit } from 'simple-git';
 
 export async function initRepo(path: string): Promise<void> {
   const git = simpleGit(path);
