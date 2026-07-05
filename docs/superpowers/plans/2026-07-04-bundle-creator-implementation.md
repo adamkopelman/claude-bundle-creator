@@ -1192,6 +1192,194 @@ git commit -m "docs: add usage guide and example bundle"
 
 ---
 
+### Task 10: CLI entry point and correct plugin command format (corrective task)
+
+**Context:** The final whole-branch review after Task 9 found that `plugin/commands/*.ts` (Task 7) and `plugin/skills/bundle-creator.ts` (Task 7) are not valid Claude Code plugin artifacts. Claude Code plugin commands must be markdown files with YAML frontmatter under `commands/` — prompts sent to Claude, not compiled JS/TS modules Claude Code calls directly with parsed arguments. `/bundle-init`, `/bundle-validate`, `/bundle-publish` are not actually invocable as currently built. This task corrects that and also descopes `BundleCreatorState` (never implemented across Tasks 1-9, confirmed out of scope by the human).
+
+**Files:**
+- Create: `src/cli.ts` — CLI entry point exposing an exported, unit-testable `dispatch(argv: string[], cwd: string): Promise<string>` plus a `main()` that calls it with `process.argv`/`process.cwd()` and prints the result (guard `main()` so importing the module for tests doesn't invoke it)
+- Modify: `plugin/commands/bundle-init.md` — new markdown command (delete `plugin/commands/bundle-init.ts`)
+- Modify: `plugin/commands/bundle-validate.md` — new markdown command (delete `plugin/commands/bundle-validate.ts`)
+- Modify: `plugin/commands/bundle-publish.md` — new markdown command (delete `plugin/commands/bundle-publish.ts`)
+- Delete: `plugin/skills/bundle-creator.ts` and the now-empty `plugin/skills/` directory
+- Modify: `src/types/index.ts` — remove the unused `BundleCreatorState` interface
+- Test: `tests/unit/cli.test.ts`
+
+**Interfaces:**
+- Consumes: `bundleInitCommand`, `bundleValidateCommand`, `bundlePublishCommand` from `src/commands/*.js` (Task 6)
+- Produces: `dispatch(argv, cwd)` — the single function the markdown commands' shelled-out CLI invocation exercises
+
+- [ ] **Step 1: Write failing test**
+
+```typescript
+// tests/unit/cli.test.ts
+import { test, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, existsSync } from 'fs';
+import { join } from 'path';
+import { dispatch } from '../../src/cli';
+
+let tempDir: string;
+
+beforeEach(() => {
+  tempDir = mkdtempSync('/tmp/bundle-creator-cli-test-');
+});
+
+afterEach(() => {
+  rmSync(tempDir, { recursive: true, force: true });
+});
+
+test('dispatch init scaffolds a bundle', async () => {
+  const result = await dispatch(['init', 'my-bundle', 'A test bundle'], tempDir);
+  expect(existsSync(join(tempDir, 'my-bundle', 'bundle.json'))).toBe(true);
+  expect(result).toContain('Created bundle');
+});
+
+test('dispatch validate reports a valid bundle', async () => {
+  await dispatch(['init', 'valid-bundle'], tempDir);
+  const result = await dispatch(['validate', join(tempDir, 'valid-bundle')], tempDir);
+  expect(result).toContain('valid');
+});
+
+test('dispatch throws on unknown subcommand', async () => {
+  await expect(dispatch(['bogus'], tempDir)).rejects.toThrow();
+});
+
+test('dispatch throws on init with no name', async () => {
+  await expect(dispatch(['init'], tempDir)).rejects.toThrow();
+});
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `npm run test:run`
+Expected: FAIL - "Cannot find module '../../src/cli'"
+
+- [ ] **Step 3: Write src/cli.ts**
+
+```typescript
+#!/usr/bin/env node
+import { bundleInitCommand } from './commands/init.js';
+import { bundleValidateCommand } from './commands/validate.js';
+import { bundlePublishCommand } from './commands/publish.js';
+
+export async function dispatch(argv: string[], cwd: string): Promise<string> {
+  const [subcommand, ...args] = argv;
+
+  switch (subcommand) {
+    case 'init': {
+      const [name, description] = args;
+      if (!name) {
+        throw new Error('Usage: bundle-creator init <name> [description]');
+      }
+      return bundleInitCommand({ name, description, cwd });
+    }
+    case 'validate': {
+      const [path = cwd] = args;
+      return bundleValidateCommand({ path });
+    }
+    case 'publish': {
+      const [path = cwd, remoteUrl] = args;
+      return bundlePublishCommand({ path, remoteUrl });
+    }
+    default:
+      throw new Error('Usage: bundle-creator <init|validate|publish> [args]');
+  }
+}
+
+async function main(): Promise<void> {
+  try {
+    const result = await dispatch(process.argv.slice(2), process.cwd());
+    console.log(result);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main();
+}
+```
+
+- [ ] **Step 4: Run tests**
+
+Run: `npm run test:run`
+Expected: PASS (all tests including the 4 new CLI tests)
+
+- [ ] **Step 5: Replace plugin/commands/*.ts with markdown commands**
+
+Delete `plugin/commands/bundle-init.ts`, `plugin/commands/bundle-validate.ts`, `plugin/commands/bundle-publish.ts`.
+
+Write `plugin/commands/bundle-init.md`:
+
+```markdown
+---
+description: Scaffold a new claude bundle (bundle.json, README.md, plugin/, mcp.json, memory/)
+argument-hint: "<name> [description]"
+---
+
+Run this command with the Bash tool, then show its full output to the user verbatim:
+
+node ${CLAUDE_SKILL_DIR}/../../dist/cli.js init $ARGUMENTS
+```
+
+Write `plugin/commands/bundle-validate.md`:
+
+```markdown
+---
+description: Validate a bundle's bundle.json manifest
+argument-hint: "[path]"
+---
+
+Run this command with the Bash tool, then show its full output to the user verbatim:
+
+node ${CLAUDE_SKILL_DIR}/../../dist/cli.js validate $ARGUMENTS
+```
+
+Write `plugin/commands/bundle-publish.md`:
+
+```markdown
+---
+description: Initialize git and commit a bundle, optionally adding a remote
+argument-hint: "[path] [remote-url]"
+---
+
+Run this command with the Bash tool, then show its full output to the user verbatim:
+
+node ${CLAUDE_SKILL_DIR}/../../dist/cli.js publish $ARGUMENTS
+```
+
+Note: `${CLAUDE_SKILL_DIR}` resolves to the directory containing the command's own markdown file, i.e. `plugin/commands/`. Since the bundle's `dist/` lives at the repo root (a sibling of `plugin/`), the correct relative path from `plugin/commands/` is `../../dist/cli.js` (up to `plugin/`, up to the repo root, then into `dist/`) — used consistently above.
+
+- [ ] **Step 6: Delete the invalid plugin/skills/ layer**
+
+Delete `plugin/skills/bundle-creator.ts`. If `plugin/skills/` is now empty, remove the directory (Claude Code plugins don't require a `skills/` dir to exist).
+
+- [ ] **Step 7: Descope BundleCreatorState**
+
+Remove the unused `BundleCreatorState` interface from `src/types/index.ts`. Confirm nothing else in `src/` or `tests/` references it (it was never wired to any implementation).
+
+- [ ] **Step 8: Build and verify**
+
+Run: `npm run build`
+Expected: `dist/cli.js` created alongside the other compiled output, no TypeScript errors
+
+Run: `npm run test:run`
+Expected: All tests pass
+
+- [ ] **Step 9: Known limitation to note in the report**
+
+Full end-to-end verification (actually loading this bundle into a real Claude Code session via `--plugin-dir` and running `/bundle-init`) is out of reach for an automated unit-test suite — record this as a documented limitation in the report rather than claiming full E2E verification. The `dispatch()` unit tests and a manual `node dist/cli.js init ...` run from the shell are the achievable verification for this task.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add src/cli.ts tests/unit/cli.test.ts plugin/commands/ plugin/skills/ src/types/index.ts
+git commit -m "fix: replace invalid TS plugin commands with markdown commands + CLI entry point"
+```
+
+---
+
 ## Execution Handoff
 
 **Plan complete and saved to `docs/superpowers/plans/2026-07-04-bundle-creator-implementation.md`. Two execution options:**
