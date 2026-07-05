@@ -1,0 +1,6 @@
+{
+  "name": "example-bundle",
+  "description": "An example bundle created with bundle-creator",
+  "include_plugins": [],
+  "requires_secrets": []
+}
