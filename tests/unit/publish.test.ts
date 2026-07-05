@@ -8,6 +8,11 @@ let tempDir: string;
 
 beforeEach(() => {
   tempDir = mkdtempSync('/tmp/bundle-creator-test-');
+  // Configure git user for test environment via environment variables
+  process.env.GIT_AUTHOR_NAME = 'Test User';
+  process.env.GIT_AUTHOR_EMAIL = 'test@example.com';
+  process.env.GIT_COMMITTER_NAME = 'Test User';
+  process.env.GIT_COMMITTER_EMAIL = 'test@example.com';
 });
 
 afterEach(() => {
