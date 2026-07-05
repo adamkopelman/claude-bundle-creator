@@ -15,11 +15,6 @@ export interface ScaffoldOptions {
   targetDir: string;
 }
 
-export interface BundleCreatorState {
-  version: string;
-  createdBundles: string[];
-}
-
 export interface ValidationResult {
   valid: boolean;
   errors: string[];
